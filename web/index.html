@@ -1,0 +1,304 @@
+<!DOCTYPE html>
+<html lang="es" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GröbnerStudio · Solucionador Algebraico de Sudoku 𝔽₂</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Navigation -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark">⟨G⟩</div>
+        <div>
+          <div class="brand-title">GröbnerStudio</div>
+          <div class="brand-sub" id="ringSubtitle">Ideal I = ⟨U, Q, P⟩ ⊂ 𝔽₂[x₁, …, x₇₂₉]</div>
+        </div>
+      </div>
+
+      <nav class="view-switcher" role="tablist">
+        <button class="nav-pill active" data-view="lab" id="navLab">Laboratorio</button>
+        <button class="nav-pill" data-view="theory" id="navTheory">Modelo Matemático</button>
+      </nav>
+
+      <div class="topbar-actions">
+        <button class="theme-btn" id="themeToggle" title="Cambiar tema claro/oscuro">
+          <span id="themeIcon">☀</span>
+          <span id="themeLabel">Claro</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- View 1: Laboratorio -->
+    <main id="viewLab" class="workspace">
+      <!-- Left Column: Board Studio -->
+      <section class="panel board-panel">
+        <div class="config-strip">
+          <div class="config-group">
+            <label for="sizeSelect">Tamaño n×n</label>
+            <select id="sizeSelect" class="pill-select"></select>
+          </div>
+          <div class="config-group">
+            <label for="shapeSelect">Bloques</label>
+            <select id="shapeSelect" class="pill-select"></select>
+          </div>
+          <div class="config-group slider-group">
+            <label for="densityRange">Pistas aleatorias: <strong id="densityVal">38%</strong></label>
+            <input type="range" id="densityRange" min="24" max="65" value="38" />
+          </div>
+        </div>
+
+        <div class="presets-strip">
+          <button id="btnGenerate" class="btn btn-soft">
+            <span>🎲</span> Generar aleatorio
+          </button>
+          <div class="preset-picker">
+            <select id="presetSelect" class="pill-select">
+              <option value="">— Cargar ejemplo o caso de prueba —</option>
+            </select>
+            <button id="btnLoadPreset" class="btn btn-ghost">Cargar</button>
+          </div>
+        </div>
+
+        <!-- Dynamic Sudoku Grid -->
+        <div class="board-stage">
+          <div id="sudokuGrid" class="sudoku-grid" aria-label="Tablero de Sudoku"></div>
+        </div>
+
+        <div class="board-meta">
+          <span id="boardMetaText">Pistas (P): 0 · Celdas vacías: 81</span>
+          <label class="toggle-chip">
+            <input type="checkbox" id="chkUniqueness" checked />
+            <span>Verificar unicidad</span>
+          </label>
+        </div>
+
+        <!-- Action Dock -->
+        <div class="action-dock">
+          <button id="btnSolve" class="btn btn-primary">
+            Resolver con Gröbner 𝔽₂
+          </button>
+          <button id="btnStep" class="btn btn-secondary">
+            Paso a paso
+          </button>
+          <button id="btnClearSolution" class="btn btn-ghost" title="Mantener solo las pistas originales">
+            Quitar solución
+          </button>
+          <button id="btnClearAll" class="btn btn-ghost" title="Vaciar todo el tablero">
+            Vaciar
+          </button>
+        </div>
+      </section>
+
+      <!-- Right Column: Algebraic Telemetry & Inspector -->
+      <section class="panel telemetry-panel">
+        <!-- Hero Status Card -->
+        <div class="card hero-card">
+          <div class="hero-top">
+            <span class="eyebrow">TIEMPO DE CÁLCULO ALGEBRAICO</span>
+            <span id="statusBadge" class="status-pill neutral">Listo para resolver</span>
+          </div>
+          <div class="hero-time-row">
+            <div id="elapsedTime" class="hero-time">— ms</div>
+            <div class="theorem-chips">
+              <span id="chipValid" class="chip">Solución válida</span>
+              <span id="chipCor" class="chip">Corolario 3.1</span>
+              <span id="chipLemma" class="chip">Lema 2.19 (LT coprimos)</span>
+            </div>
+          </div>
+          <p id="verdictText" class="verdict-text">
+            Genera un Sudoku aleatorio de cualquier tamaño n×n o ingresa pistas y pulsa Resolver.
+          </p>
+        </div>
+
+        <!-- Ideal Composition Strip -->
+        <div class="card ideal-card">
+          <div class="ideal-item">
+            <span class="ideal-k">Variables (n³)</span>
+            <strong id="statVars" class="ideal-v">729</strong>
+          </div>
+          <div class="ideal-sep"></div>
+          <div class="ideal-item">
+            <span class="ideal-k">Lineales (U)</span>
+            <strong id="statU" class="ideal-v">324</strong>
+          </div>
+          <div class="ideal-sep"></div>
+          <div class="ideal-item">
+            <span class="ideal-k">Cuadráticos (Q)</span>
+            <strong id="statQ" class="ideal-v">10,206</strong>
+          </div>
+          <div class="ideal-sep"></div>
+          <div class="ideal-item">
+            <span class="ideal-k">Pistas (P)</span>
+            <strong id="statP" class="ideal-v">0</strong>
+          </div>
+        </div>
+
+        <!-- Metrics Tiles -->
+        <div class="metrics-grid">
+          <div class="metric-tile">
+            <div id="mLinear" class="metric-num">0</div>
+            <div class="metric-lbl">Polinomios lineales en base</div>
+          </div>
+          <div class="metric-tile">
+            <div id="mSPoly" class="metric-num">0</div>
+            <div class="metric-lbl">S-polinomios reducidos</div>
+          </div>
+          <div class="metric-tile">
+            <div id="mURed" class="metric-num">0</div>
+            <div class="metric-lbl">Reducciones de (U)</div>
+          </div>
+          <div class="metric-tile">
+            <div id="mDeg2" class="metric-num">0</div>
+            <div class="metric-lbl">Deducciones grado 2</div>
+          </div>
+          <div class="metric-tile">
+            <div id="mBranches" class="metric-num">0</div>
+            <div class="metric-lbl">Componentes I + ⟨x + 1⟩</div>
+          </div>
+          <div class="metric-tile">
+            <div id="mUnsat" class="metric-num">0</div>
+            <div class="metric-lbl">Componentes con base {1}</div>
+          </div>
+        </div>
+
+        <!-- Inspector Card (Basis & Trace Tabs) -->
+        <div class="card inspector-card">
+          <div class="inspector-header">
+            <div class="subtabs">
+              <button class="subtab active" data-subtab="basis">Base de Gröbner reducida</button>
+              <button class="subtab" data-subtab="trace">Traza paso a paso</button>
+            </div>
+            <span class="mono-hint">𝔽₂ · cualquier orden monomial</span>
+          </div>
+
+          <!-- Subtab 1: Reduced Basis -->
+          <div id="paneBasis" class="inspector-pane active">
+            <div class="basis-toolbar">
+              <div class="filter-pills">
+                <button class="fpill active" data-filter="ones">x_fcd + 1 (activas)</button>
+                <button class="fpill" data-filter="zeros">x_fcd (descartadas)</button>
+                <button class="fpill" data-filter="all">Todas</button>
+              </div>
+              <input id="basisSearch" type="search" class="search-input" placeholder="Filtrar (ej. x_12 o 9)..." />
+            </div>
+            <div id="basisList" class="basis-grid">
+              <div class="empty-state">Resuelve un tablero para inspeccionar su base de Gröbner reducida.</div>
+            </div>
+          </div>
+
+          <!-- Subtab 2: Step-by-step Trace -->
+          <div id="paneTrace" class="inspector-pane">
+            <div class="trace-controls">
+              <div class="trace-btns">
+                <button id="btnStepReset" class="btn-icon" title="Reiniciar">⏮</button>
+                <button id="btnStepPrev" class="btn-icon" title="Paso anterior">◀</button>
+                <button id="btnStepPlay" class="btn-icon primary" title="Reproducir / Pausar">▶</button>
+                <button id="btnStepNext" class="btn-icon" title="Siguiente paso">▶|</button>
+                <button id="btnStepEnd" class="btn-icon" title="Ir al final">⏭</button>
+              </div>
+              <span id="traceProgress" class="trace-progress">0 / 0 pasos</span>
+            </div>
+            <div id="traceList" class="trace-list">
+              <div class="empty-state">Pulsa "Paso a paso" para visualizar cada deducción algebraica sobre el tablero.</div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- View 2: Modelo Matemático -->
+    <main id="viewTheory" class="theory-view hidden">
+      <div class="theory-hero card">
+        <h2>Resolución Algebraica de Sudokus n×n mediante Bases de Gröbner en 𝔽₂</h2>
+        <p>
+          En lugar de modelar cada celda con variables enteras de grado <em>n</em> sobre ℚ
+          (donde el algoritmo de Buchberger sufre explosión combinatoria y de coeficientes),
+          formulamos el problema como un ideal booleano sobre el cuerpo finito 𝔽₂ = {0, 1}.
+        </p>
+      </div>
+
+      <div class="theory-grid">
+        <article class="card theory-card">
+          <div class="theory-tag">1 · Anillo Booleano</div>
+          <h3>Variables binarias x<sub>f,c,d</sub> ∈ 𝔽₂</h3>
+          <p>
+            Para un tablero <strong>n×n</strong> introducimos <strong>n³</strong> variables
+            booleanas en el anillo cociente:
+          </p>
+          <div class="formula">𝔽₂[x₁, …, xₙ³] / ⟨xₖ² + xₖ⟩</div>
+          <p>
+            Donde <code>x_{f,c,d} = 1</code> indica que la celda <code>(f, c)</code> contiene el
+            dígito <code>d</code>. En característica 2 se cumple <code>1 + 1 = 0</code> y
+            <code>x² = x</code>, eliminando el crecimiento de coeficientes.
+          </p>
+        </article>
+
+        <article class="card theory-card">
+          <div class="theory-tag">2 · El Ideal I = ⟨U, Q, P⟩</div>
+          <h3>Generadores del Sudoku</h3>
+          <ul class="theory-list">
+            <li>
+              <strong>U (4n² polinomios lineales):</strong> garantizan paridad/existencia en cada
+              celda, fila, columna y bloque: <code>∑ xₖ + 1 = 0</code>. En 9×9 son <strong>324</strong>.
+            </li>
+            <li>
+              <strong>Q (monomios cuadráticos xₐ·x_b):</strong> prohíben conflictos entre variables
+              incompatibles. En 9×9 son exactamente <strong>10,206</strong> pares.
+            </li>
+            <li>
+              <strong>P (pistas iniciales):</strong> añaden <code>x_{f,c,d} + 1 = 0</code> por cada
+              valor conocido.
+            </li>
+          </ul>
+        </article>
+
+        <article class="card theory-card">
+          <div class="theory-tag">3 · Reducción Rápida</div>
+          <h3>Lema 2.19 y Deducciones de Grado 1 y 2</h3>
+          <ul class="theory-list">
+            <li>
+              <strong>Lema 2.19 (LT coprimos):</strong> los monomios de <em>Q</em> con términos líderes
+              coprimos tienen S-polinomios que se reducen a 0 por el criterio de Buchberger.
+            </li>
+            <li>
+              <strong>S-polinomios de unidad:</strong> si <code>xₖ + 1 ∈ G</code> y
+              <code>xₖ·xⱼ ∈ Q</code>, entonces <code>S(xₖ+1, xₖxⱼ) = xⱼ</code> fija <code>xⱼ = 0</code>.
+            </li>
+            <li>
+              <strong>Grado 2 y RREF en 𝔽₂:</strong> si un generador activo <code>u ∈ U</code> cumple
+              <code>xₘ·u ≡ xₘ (mod Q)</code> se deduce <code>xₘ = 0</code>; además se aplican
+              combinaciones lineales (RREF) sobre los generadores activos de <em>U</em>.
+            </li>
+          </ul>
+        </article>
+
+        <article class="card theory-card">
+          <div class="theory-tag">4 · Teoremas de Cierre</div>
+          <h3>Corolario 3.1 y Nullstellensatz de Hilbert</h3>
+          <ul class="theory-list">
+            <li>
+              <strong>Solución única (Corolario 3.1):</strong> la base de Gröbner reducida de <em>I</em>
+              colapsa a exactamente <strong>n³</strong> polinomios lineales (<strong>n²</strong> de la
+              forma <code>x_{fcd} + 1</code> y <strong>n³ − n²</strong> de la forma <code>x_{fcd}</code>)
+              independientemente del orden monomial.
+            </li>
+            <li>
+              <strong>Inconsistencia (Nullstellensatz):</strong> si <code>1 ∈ G</code>, el ideal es todo
+              el anillo y el Sudoku no tiene solución.
+            </li>
+            <li>
+              <strong>Descomposición I + ⟨x+1⟩:</strong> en puzzles extremos (p. ej. Arto Inkala 2012),
+              el ideal se descompone en <code>(I + ⟨x+1⟩) ∩ (I + ⟨x⟩)</code> para resolver y probar unicidad.
+            </li>
+          </ul>
+        </article>
+      </div>
+    </main>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
