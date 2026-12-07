@@ -1,6 +1,7 @@
 (() => {
   const state = {
     sizes: {},        // size -> [[br, bc], ...]
+    ideals: {},       // "size:brxbc" -> { num_vars, num_u, num_q }
     presets: {},      // name -> { size, box_r, box_c, grid }
     size: 9,
     boxR: 3,
@@ -11,6 +12,7 @@
     trace: [],
     traceIdx: 0,
     playTimer: null,
+    genSeq: 0,
     cellInputs: [],   // 2D array [r][c] -> HTMLInputElement
   };
 
@@ -72,8 +74,9 @@
   // ---------------------------------------------------------------------------
   async function apiGet(url) {
     const res = await fetch(url);
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return res.json();
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    return data;
   }
 
   async function apiPost(url, payload) {
@@ -82,8 +85,9 @@
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return res.json();
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+    return data;
   }
 
   // ---------------------------------------------------------------------------
@@ -92,6 +96,7 @@
   async function init() {
     const meta = await apiGet("/api/meta");
     state.sizes = meta.sizes;
+    state.ideals = meta.ideals || {};
     state.presets = meta.presets;
 
     // Populate sizes
@@ -141,6 +146,7 @@
       state.boxR = br;
       state.boxC = bc;
       renderGrid();
+      updateIdealHeaderPreview();
       generateRandomPuzzle();
     });
 
@@ -393,17 +399,28 @@
 
   function updateIdealHeaderPreview() {
     const n = state.size;
-    const vars = n * n * n;
+    const key = `${n}:${state.boxR}x${state.boxC}`;
+    const info = state.ideals[key];
+    const vars = info ? info.num_vars : n * n * n;
+    const numU = info ? info.num_u : 4 * n * n;
+    const numQ = info ? info.num_q : null;
     els.ringSubtitle.textContent = `Ideal I = ⟨U, Q, P⟩ ⊂ 𝔽₂[x₁, …, x_${vars}]`;
     els.statVars.textContent = vars.toLocaleString();
-    els.statU.textContent = (4 * n * n).toLocaleString();
+    els.statU.textContent = numU.toLocaleString();
+    els.statQ.textContent = numQ !== null ? numQ.toLocaleString() : "—";
   }
 
   // ---------------------------------------------------------------------------
   // Random Generator & Presets
   // ---------------------------------------------------------------------------
   async function generateRandomPuzzle() {
+    const seq = ++state.genSeq;
     els.btnGenerate.disabled = true;
+    els.btnGenerate.textContent = "Generando...";
+    els.statusBadge.className = "status-pill neutral";
+    els.statusBadge.textContent = "Generando tablero...";
+    els.verdictText.textContent = `Generando Sudoku aleatorio ${state.size}×${state.size} (bloques ${state.boxR}×${state.boxC})...`;
+
     try {
       const ratio = Number(els.densityRange.value) / 100;
       const data = await apiPost("/api/generate", {
@@ -413,12 +430,21 @@
         clues_ratio: ratio,
         ensure_unique: els.chkUniqueness.checked && state.size <= 9,
       });
+      if (seq !== state.genSeq) return;
       writePuzzleToBoard(data.puzzle);
       els.statVars.textContent = data.ideal.num_vars.toLocaleString();
       els.statU.textContent = data.ideal.num_u.toLocaleString();
       els.statQ.textContent = data.ideal.num_q.toLocaleString();
+    } catch (err) {
+      if (seq !== state.genSeq) return;
+      els.statusBadge.className = "status-pill err";
+      els.statusBadge.textContent = "Error de conexión";
+      els.verdictText.textContent = `No se pudo generar el tablero (${err.message}). Verifica que python app_gui.py siga corriendo en la terminal.`;
     } finally {
-      els.btnGenerate.disabled = false;
+      if (seq === state.genSeq) {
+        els.btnGenerate.disabled = false;
+        els.btnGenerate.innerHTML = "<span>🎲</span> Generar aleatorio";
+      }
     }
   }
 
@@ -510,6 +536,10 @@
         }
         switchSubtab("basis");
       }
+    } catch (err) {
+      els.statusBadge.className = "status-pill err";
+      els.statusBadge.textContent = "Error al resolver";
+      els.verdictText.textContent = `No se pudo conectar con el servidor (${err.message}). Verifica que python app_gui.py siga ejecutándose.`;
     } finally {
       els.btnSolve.disabled = false;
       els.btnStep.disabled = false;
@@ -739,5 +769,10 @@
 
   init().catch((err) => {
     console.error("Error inicializando GröbnerStudio:", err);
+    if (els.statusBadge) {
+      els.statusBadge.className = "status-pill err";
+      els.statusBadge.textContent = "Servidor desconectado";
+      els.verdictText.textContent = `Error inicializando la interfaz (${err.message}). Ejecuta python app_gui.py.`;
+    }
   });
 })();

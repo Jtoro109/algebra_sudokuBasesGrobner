@@ -70,12 +70,15 @@ class GroebnerHandler(SimpleHTTPRequestHandler):
         # Mantener consola limpia
         pass
 
+    def end_headers(self):
+        self.send_header("Cache-Control", "no-store, no-cache, must-revalidate")
+        super().end_headers()
+
     def _send_json(self, data: dict, status: int = HTTPStatus.OK):
         body = json.dumps(data, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(body)
 
@@ -86,9 +89,19 @@ class GroebnerHandler(SimpleHTTPRequestHandler):
 
     def do_GET(self):
         if self.path == "/api/meta":
+            ideal_meta = {}
+            for sz, shapes in SUPPORTED_SHAPES.items():
+                for br, bc in shapes:
+                    solver = get_solver(sz, br, bc)
+                    ideal_meta[f"{sz}:{br}x{bc}"] = {
+                        "num_vars": solver.num_vars,
+                        "num_u": len(solver._u_masks),
+                        "num_q": solver._num_q_generators,
+                    }
             self._send_json(
                 {
                     "sizes": {str(k): v for k, v in SUPPORTED_SHAPES.items()},
+                    "ideals": ideal_meta,
                     "presets": build_presets_payload(),
                 }
             )
@@ -98,6 +111,12 @@ class GroebnerHandler(SimpleHTTPRequestHandler):
         super().do_GET()
 
     def do_POST(self):
+        try:
+            self._handle_post()
+        except Exception as exc:
+            self._send_json({"error": f"Error interno del servidor: {exc}"}, status=HTTPStatus.INTERNAL_SERVER_ERROR)
+
+    def _handle_post(self):
         try:
             payload = self._read_json()
         except Exception as exc:
@@ -181,7 +200,7 @@ def find_free_port(preferred: int = 8765) -> int:
 
 
 def start_server(port: int | None = None, open_browser: bool = True):
-    chosen_port = find_free_port(port or 8765)
+    chosen_port = find_free_port(8765 if port is None else port)
     server = ThreadingHTTPServer(("127.0.0.1", chosen_port), GroebnerHandler)
     url = f"http://127.0.0.1:{chosen_port}"
     print(f"GröbnerStudio activo en {url}")
