@@ -9,9 +9,6 @@
     cluesSet: new Set(), // "r,c" keys for original clues
     lastStats: null,
     basisFilter: "ones",
-    trace: [],
-    traceIdx: 0,
-    playTimer: null,
     genSeq: 0,
     cellInputs: [],   // 2D array [r][c] -> HTMLInputElement
   };
@@ -39,7 +36,6 @@
     boardMetaText: $("boardMetaText"),
     chkUniqueness: $("chkUniqueness"),
     btnSolve: $("btnSolve"),
-    btnStep: $("btnStep"),
     btnClearSolution: $("btnClearSolution"),
     btnClearAll: $("btnClearAll"),
     statusBadge: $("statusBadge"),
@@ -60,14 +56,76 @@
     mUnsat: $("mUnsat"),
     basisList: $("basisList"),
     basisSearch: $("basisSearch"),
-    traceList: $("traceList"),
-    traceProgress: $("traceProgress"),
-    btnStepReset: $("btnStepReset"),
-    btnStepPrev: $("btnStepPrev"),
-    btnStepPlay: $("btnStepPlay"),
-    btnStepNext: $("btnStepNext"),
-    btnStepEnd: $("btnStepEnd"),
   };
+
+  // ---------------------------------------------------------------------------
+  // LaTeX / KaTeX Rendering Helpers
+  // ---------------------------------------------------------------------------
+  function texToHtml(tex, displayMode = false) {
+    if (window.katex && typeof window.katex.renderToString === "function") {
+      return window.katex.renderToString(tex, {
+        throwOnError: false,
+        displayMode,
+        strict: false,
+      });
+    }
+    // Clean HTML fallback if offline / before KaTeX loads
+    let html = tex
+      .replace(/\\mathbb\{F\}_2/g, "𝔽₂")
+      .replace(/\\mathbb\{Q\}/g, "ℚ")
+      .replace(/\\langle/g, "⟨")
+      .replace(/\\rangle/g, "⟩")
+      .replace(/\\subset/g, "⊂")
+      .replace(/\\in/g, "∈")
+      .replace(/\\equiv/g, "≡")
+      .replace(/\\sum/g, "∑")
+      .replace(/\\cap/g, "∩")
+      .replace(/\\times/g, "×")
+      .replace(/\\dots/g, "…")
+      .replace(/\\to_G/g, "→")
+      .replace(/\\pmod\{([^}]+)\}/g, "(mod $1)")
+      .replace(/\\\{/g, "{")
+      .replace(/\\\}/g, "}")
+      .replace(/\\,|\\;/g, " ")
+      .replace(/([A-Za-z0-9\)])_\{([^}]+)\}/g, "$1<sub>$2</sub>")
+      .replace(/([A-Za-z0-9\)])_([A-Za-z0-9])/g, "$1<sub>$2</sub>")
+      .replace(/([A-Za-z0-9\)])\^\{([^}]+)\}/g, "$1<sup>$2</sup>")
+      .replace(/([A-Za-z0-9\)])\^([A-Za-z0-9])/g, "$1<sup>$2</sup>");
+    return `<span class="math-fallback">${html}</span>`;
+  }
+
+  function texSpan(tex, displayMode = false) {
+    const safe = tex.replace(/"/g, "&quot;");
+    return `<span class="${displayMode ? "tex-block" : "tex"}" data-tex="${safe}">${texToHtml(tex, displayMode)}</span>`;
+  }
+
+  function renderAllMath(root = document) {
+    root.querySelectorAll(".tex, .tex-block").forEach((el) => {
+      const tex = el.getAttribute("data-tex");
+      if (!tex) return;
+      el.innerHTML = texToHtml(tex, el.classList.contains("tex-block"));
+    });
+  }
+
+  function polyToTex(polyStr) {
+    // Convierte "x_1_1_8 + 1" o "x_124 + 1" -> "x_{1,1,8} + 1" o "x_{1,2,4} + 1"
+    const m3 = polyStr.match(/^x_(\d+)_(\d+)_(\d+)(\s*\+\s*1)?$/);
+    if (m3) {
+      return `x_{${m3[1]},${m3[2]},${m3[3]}}${m3[4] ? " + 1" : ""}`;
+    }
+    const mCompact = polyStr.match(/^x_(\d)(\d)(\d)(\s*\+\s*1)?$/);
+    if (mCompact) {
+      return `x_{${mCompact[1]},${mCompact[2]},${mCompact[3]}}${mCompact[4] ? " + 1" : ""}`;
+    }
+    return polyStr;
+  }
+
+  function escapeHtml(str) {
+    return str
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;");
+  }
 
   // ---------------------------------------------------------------------------
   // API Helpers
@@ -94,6 +152,9 @@
   // Initialization
   // ---------------------------------------------------------------------------
   async function init() {
+    renderAllMath(document);
+    window.addEventListener("load", () => renderAllMath(document));
+
     const meta = await apiGet("/api/meta");
     state.sizes = meta.sizes;
     state.ideals = meta.ideals || {};
@@ -163,15 +224,9 @@
       }
     });
 
-    els.btnSolve.addEventListener("click", () => runSolve(false));
-    els.btnStep.addEventListener("click", () => runSolve(true));
+    els.btnSolve.addEventListener("click", runSolve);
     els.btnClearSolution.addEventListener("click", clearSolutionOnly);
     els.btnClearAll.addEventListener("click", clearAllBoard);
-
-    // Inspector subtabs
-    document.querySelectorAll(".subtab").forEach((btn) => {
-      btn.addEventListener("click", () => switchSubtab(btn.dataset.subtab));
-    });
 
     // Basis filters
     document.querySelectorAll(".fpill").forEach((btn) => {
@@ -184,13 +239,6 @@
     });
 
     els.basisSearch.addEventListener("input", renderBasisList);
-
-    // Trace playback
-    els.btnStepReset.addEventListener("click", () => goToTraceStep(0));
-    els.btnStepPrev.addEventListener("click", () => goToTraceStep(Math.max(0, state.traceIdx - 1)));
-    els.btnStepNext.addEventListener("click", () => goToTraceStep(Math.min(state.trace.length, state.traceIdx + 1)));
-    els.btnStepEnd.addEventListener("click", () => goToTraceStep(state.trace.length));
-    els.btnStepPlay.addEventListener("click", togglePlayTrace);
   }
 
   function switchMainView(view) {
@@ -201,19 +249,10 @@
     els.viewTheory.classList.toggle("hidden", isLab);
   }
 
-  function switchSubtab(name) {
-    document.querySelectorAll(".subtab").forEach((b) => {
-      b.classList.toggle("active", b.dataset.subtab === name);
-    });
-    $("paneBasis").classList.toggle("active", name === "basis");
-    $("paneTrace").classList.toggle("active", name === "trace");
-  }
-
   // ---------------------------------------------------------------------------
   // Grid Setup & Interaction
   // ---------------------------------------------------------------------------
   function onSizeChanged(n, autoGenerate = false) {
-    stopPlayTrace();
     state.size = n;
     els.sizeSelect.value = String(n);
 
@@ -364,7 +403,6 @@
   }
 
   function writePuzzleToBoard(grid) {
-    stopPlayTrace();
     const n = grid.length;
     state.cluesSet.clear();
     for (let r = 0; r < n; r++) {
@@ -393,7 +431,7 @@
       }
     }
     const empty = n * n - clues;
-    els.boardMetaText.textContent = `Pistas (P): ${clues} · Celdas vacías: ${empty}`;
+    els.boardMetaText.innerHTML = `Pistas (${texSpan("P")}): ${clues} · Celdas vacías: ${empty}`;
     els.statP.textContent = String(clues);
   }
 
@@ -404,7 +442,9 @@
     const vars = info ? info.num_vars : n * n * n;
     const numU = info ? info.num_u : 4 * n * n;
     const numQ = info ? info.num_q : null;
-    els.ringSubtitle.textContent = `Ideal I = ⟨U, Q, P⟩ ⊂ 𝔽₂[x₁, …, x_${vars}]`;
+    els.ringSubtitle.innerHTML = texSpan(
+      `I = \\langle U, Q, P \\rangle \\subset \\mathbb{F}_2[x_1, \\dots, x_{${vars}}]`
+    );
     els.statVars.textContent = vars.toLocaleString();
     els.statU.textContent = numU.toLocaleString();
     els.statQ.textContent = numQ !== null ? numQ.toLocaleString() : "—";
@@ -461,14 +501,13 @@
   }
 
   function clearSolutionOnly() {
-    stopPlayTrace();
     const n = state.size;
     for (let r = 0; r < n; r++) {
       for (let c = 0; c < n; c++) {
         const inp = state.cellInputs[r][c];
         if (!state.cluesSet.has(`${r},${c}`)) {
           inp.value = "";
-          inp.classList.remove("solved", "step-highlight");
+          inp.classList.remove("solved");
         }
       }
     }
@@ -477,12 +516,11 @@
   }
 
   function clearAllBoard() {
-    stopPlayTrace();
     state.cluesSet.clear();
     for (const row of state.cellInputs) {
       for (const inp of row) {
         inp.value = "";
-        inp.classList.remove("clue", "solved", "step-highlight");
+        inp.classList.remove("clue", "solved");
       }
     }
     updateBoardMeta();
@@ -492,8 +530,7 @@
   // ---------------------------------------------------------------------------
   // Solving & Telemetry
   // ---------------------------------------------------------------------------
-  async function runSolve(stepMode) {
-    stopPlayTrace();
+  async function runSolve() {
     const grid = readGrid();
 
     // Freeze current filled cells as clues
@@ -501,7 +538,7 @@
     for (let r = 0; r < state.size; r++) {
       for (let c = 0; c < state.size; c++) {
         const inp = state.cellInputs[r][c];
-        inp.classList.remove("clue", "solved", "step-highlight");
+        inp.classList.remove("clue", "solved");
         if (grid[r][c] !== 0) {
           state.cluesSet.add(`${r},${c}`);
           inp.classList.add("clue");
@@ -510,7 +547,6 @@
     }
 
     els.btnSolve.disabled = true;
-    els.btnStep.disabled = true;
 
     try {
       const data = await apiPost("/api/solve", {
@@ -519,22 +555,14 @@
         box_c: state.boxC,
         grid,
         check_uniqueness: els.chkUniqueness.checked,
-        record_trace: stepMode,
+        record_trace: false,
       });
 
       state.lastStats = data.stats;
       renderStats(data.stats);
 
-      if (stepMode) {
-        state.trace = (data.stats.trace || []).filter((t) => t.step_type !== "Pista inicial (P)");
-        switchSubtab("trace");
-        goToTraceStep(0);
-        renderTraceList();
-      } else {
-        if (data.solved_grid) {
-          applySolvedGrid(data.solved_grid);
-        }
-        switchSubtab("basis");
+      if (data.solved_grid) {
+        applySolvedGrid(data.solved_grid);
       }
     } catch (err) {
       els.statusBadge.className = "status-pill err";
@@ -542,7 +570,6 @@
       els.verdictText.textContent = `No se pudo conectar con el servidor (${err.message}). Verifica que python app_gui.py siga ejecutándose.`;
     } finally {
       els.btnSolve.disabled = false;
-      els.btnStep.disabled = false;
     }
   }
 
@@ -580,25 +607,25 @@
 
     if (!st.solvable) {
       els.statusBadge.className = "status-pill err";
-      els.statusBadge.textContent = "Sin solución · 1 ∈ G";
-      els.verdictText.textContent = st.reason;
+      els.statusBadge.innerHTML = `Sin solución · ${texSpan("1 \\in G")}`;
+      els.verdictText.innerHTML = `${texSpan("1 \\in G")} — Nullstellensatz de Hilbert sobre ${texSpan("\\mathbb{F}_2")}: el ideal es inconsistente.`;
       setChip(els.chipValid, "✗ Inconsistente", "err");
-      setChip(els.chipCor, "Nullstellensatz: 1 ∈ G", "warn");
+      setChip(els.chipCor, `Nullstellensatz: ${texSpan("1 \\in G")}`, "warn");
       setChip(els.chipLemma, "✓ Lema 2.19: LT coprimos", "ok");
     } else if (st.unique === true) {
       els.statusBadge.className = "status-pill ok";
       els.statusBadge.textContent = "✓ Solución única";
-      els.verdictText.textContent =
-        `Base de Gröbner reducida de I: ${st.basis_size.toLocaleString()} polinomios lineales ` +
-        `(${st.basis_ones.length} de la forma x_fcd + 1 y ${st.basis_zeros.length.toLocaleString()} de la forma x_fcd).`;
+      els.verdictText.innerHTML =
+        `Base de Gröbner reducida de ${texSpan("I")}: <strong>${st.basis_size.toLocaleString()}</strong> polinomios lineales ` +
+        `(${st.basis_ones.length} de la forma ${texSpan("x_{f,c,d} + 1")} y ${st.basis_zeros.length.toLocaleString()} de la forma ${texSpan("x_{f,c,d}")}).`;
       setChip(els.chipValid, st.valid ? "✓ Solución válida" : "✗ Error", st.valid ? "ok" : "err");
       setChip(els.chipCor, "✓ Corolario 3.1: Base lineal", "ok");
       setChip(els.chipLemma, "✓ Lema 2.19: LT coprimos", "ok");
     } else {
       els.statusBadge.className = st.unique === false ? "status-pill warn" : "status-pill ok";
       els.statusBadge.textContent = st.unique === false ? "⚠ Múltiples soluciones" : "✓ Solución encontrada";
-      els.verdictText.textContent = st.unique === false
-        ? "Se encontró una solución válida, pero el ideal admite más de una solución."
+      els.verdictText.innerHTML = st.unique === false
+        ? `Se encontró una solución válida, pero el ideal ${texSpan("I")} admite más de una solución.`
         : "Solución válida encontrada (verificación de unicidad desactivada).";
       setChip(els.chipValid, "✓ Solución válida", "ok");
       setChip(els.chipCor, st.unique === false ? "⚠ Varias componentes" : "Unicidad omitida", "warn");
@@ -608,8 +635,8 @@
     renderBasisList();
   }
 
-  function setChip(el, text, kind) {
-    el.textContent = text;
+  function setChip(el, htmlText, kind) {
+    el.innerHTML = htmlText;
     el.className = `chip ${kind || ""}`.trim();
   }
 
@@ -618,7 +645,7 @@
     els.elapsedTime.textContent = "— ms";
     els.statusBadge.className = "status-pill neutral";
     els.statusBadge.textContent = "Listo para resolver";
-    els.verdictText.textContent = message;
+    els.verdictText.innerHTML = message;
     setChip(els.chipValid, "Solución válida", "");
     setChip(els.chipCor, "Corolario 3.1", "");
     setChip(els.chipLemma, "Lema 2.19 (LT coprimos)", "");
@@ -629,8 +656,6 @@
     els.mBranches.textContent = "0";
     els.mUnsat.textContent = "0";
     els.basisList.innerHTML = `<div class="empty-state">Resuelve un tablero para inspeccionar su base de Gröbner reducida.</div>`;
-    els.traceList.innerHTML = `<div class="empty-state">Pulsa "Paso a paso" para visualizar cada deducción algebraica sobre el tablero.</div>`;
-    els.traceProgress.textContent = "0 / 0 pasos";
   }
 
   function renderBasisList() {
@@ -648,13 +673,18 @@
       items = st.basis_polys;
     }
 
-    const q = els.basisSearch.value.trim().toLowerCase();
-    const filtered = q ? items.filter((p) => p.toLowerCase().includes(q)) : items;
-    const limit = 400;
+    const q = els.basisSearch.value.trim().toLowerCase().replace(/,/g, "_");
+    const filtered = q
+      ? items.filter((p) => {
+          const tex = polyToTex(p).toLowerCase();
+          return p.toLowerCase().includes(q) || tex.includes(q) || tex.replace(/,/g, "").includes(q.replace(/_/g, ""));
+        })
+      : items;
+    const limit = 300;
     const shown = filtered.slice(0, limit);
 
     if (shown.length === 0) {
-      els.basisList.innerHTML = `<div class="empty-state">Sin polinomios que coincidan con "${q}".</div>`;
+      els.basisList.innerHTML = `<div class="empty-state">Sin polinomios que coincidan con "${escapeHtml(els.basisSearch.value.trim())}".</div>`;
       return;
     }
 
@@ -662,7 +692,7 @@
     for (const poly of shown) {
       const span = document.createElement("span");
       span.className = poly.includes("+ 1") ? "poly-chip one" : "poly-chip";
-      span.textContent = poly;
+      span.innerHTML = texSpan(polyToTex(poly));
       frag.appendChild(span);
     }
     if (filtered.length > limit) {
@@ -674,97 +704,6 @@
 
     els.basisList.innerHTML = "";
     els.basisList.appendChild(frag);
-  }
-
-  // ---------------------------------------------------------------------------
-  // Step-by-step Trace Playback
-  // ---------------------------------------------------------------------------
-  function renderTraceList() {
-    if (state.trace.length === 0) {
-      els.traceList.innerHTML = `<div class="empty-state">No hubo deducciones adicionales tras las pistas iniciales.</div>`;
-      return;
-    }
-    const frag = document.createDocumentFragment();
-    state.trace.forEach((step, idx) => {
-      const row = document.createElement("div");
-      row.className = "trace-item";
-      row.textContent = `${String(idx + 1).padStart(2, "0")}. ${step.description}`;
-      row.addEventListener("click", () => goToTraceStep(idx + 1));
-      frag.appendChild(row);
-    });
-    els.traceList.innerHTML = "";
-    els.traceList.appendChild(frag);
-  }
-
-  function goToTraceStep(targetIdx) {
-    state.traceIdx = targetIdx;
-    const n = state.size;
-
-    // Reset non-clue cells
-    for (let r = 0; r < n; r++) {
-      for (let c = 0; c < n; c++) {
-        const inp = state.cellInputs[r][c];
-        inp.classList.remove("step-highlight");
-        if (!state.cluesSet.has(`${r},${c}`)) {
-          inp.value = "";
-          inp.classList.remove("solved");
-        }
-      }
-    }
-
-    // Apply steps up to targetIdx
-    let lastCell = null;
-    for (let i = 0; i < targetIdx; i++) {
-      const step = state.trace[i];
-      if (step.cell && step.digit) {
-        const [r, c] = step.cell;
-        const inp = state.cellInputs[r][c];
-        inp.value = String(step.digit);
-        inp.classList.add("solved");
-        lastCell = [r, c];
-      }
-    }
-
-    if (lastCell && targetIdx > 0) {
-      state.cellInputs[lastCell[0]][lastCell[1]].classList.add("step-highlight");
-    }
-
-    els.traceProgress.textContent = `${targetIdx} / ${state.trace.length} pasos`;
-
-    const items = els.traceList.querySelectorAll(".trace-item");
-    items.forEach((el, idx) => {
-      const active = idx === targetIdx - 1;
-      el.classList.toggle("active", active);
-      if (active) el.scrollIntoView({ block: "nearest" });
-    });
-  }
-
-  function togglePlayTrace() {
-    if (state.playTimer) {
-      stopPlayTrace();
-      return;
-    }
-    if (state.traceIdx >= state.trace.length) {
-      goToTraceStep(0);
-    }
-    els.btnStepPlay.textContent = "⏸";
-    state.playTimer = setInterval(() => {
-      if (state.traceIdx >= state.trace.length) {
-        stopPlayTrace();
-        return;
-      }
-      goToTraceStep(state.traceIdx + 1);
-    }, 140);
-  }
-
-  function stopPlayTrace() {
-    if (state.playTimer) {
-      clearInterval(state.playTimer);
-      state.playTimer = null;
-    }
-    if (els.btnStepPlay) {
-      els.btnStepPlay.textContent = "▶";
-    }
   }
 
   init().catch((err) => {

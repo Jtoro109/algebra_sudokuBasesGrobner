@@ -623,31 +623,10 @@ body {
   flex-wrap: wrap;
 }
 
-.subtabs {
-  display: flex;
-  gap: 4px;
-  padding: 3px;
-  background: var(--surface-2);
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--border);
-}
-
-.subtab {
-  border: none;
-  background: transparent;
-  color: var(--text-muted);
-  font-size: 12px;
-  font-weight: 600;
-  padding: 6px 12px;
-  border-radius: var(--radius-pill);
-  cursor: pointer;
-  transition: var(--transition);
-}
-
-.subtab.active {
-  background: var(--surface);
+.inspector-title {
+  font-size: 14px;
+  font-weight: 700;
   color: var(--text);
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.14);
 }
 
 .mono-hint {
@@ -727,18 +706,45 @@ body {
 }
 
 .poly-chip {
-  font-family: var(--font-mono);
-  font-size: 12px;
-  padding: 4px 9px;
-  border-radius: 8px;
+  font-size: 13px;
+  padding: 5px 11px;
+  border-radius: 10px;
   background: var(--surface);
   border: 1px solid var(--border);
   color: var(--text);
+  display: inline-flex;
+  align-items: center;
 }
 
 .poly-chip.one {
   color: var(--solved-color);
   border-color: rgba(52, 211, 153, 0.28);
+}
+
+.katex {
+  font-size: 1.04em;
+  line-height: 1.2;
+}
+
+.brand-sub .katex {
+  font-size: 0.96em;
+}
+
+.metric-lbl .katex,
+.ideal-k .katex,
+.fpill .katex {
+  font-size: 1em;
+}
+
+.math-fallback {
+  font-family: "Cambria Math", "Times New Roman", Georgia, serif;
+  font-style: italic;
+}
+
+.math-fallback sub,
+.math-fallback sup {
+  font-size: 0.72em;
+  font-style: normal;
 }
 
 /* Trace Playback */
